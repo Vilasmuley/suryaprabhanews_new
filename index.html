@@ -242,6 +242,11 @@ body{
   line-height:0;position:relative;border:1px solid var(--border);
 }
 .nwrap img{display:block;width:820px;max-width:92vw;height:auto;user-select:none;-webkit-user-drag:none;pointer-events:none}
+.hotspot-layer{position:absolute;inset:0;line-height:1;z-index:2}
+.news-hotspot{position:absolute;border:2px solid rgba(192,22,28,.72);background:rgba(192,22,28,.08);cursor:pointer;padding:0;transition:background .15s,border-color .15s}
+.news-hotspot:hover,.news-hotspot:focus-visible{background:rgba(192,22,28,.24);border-color:var(--red);outline:3px solid rgba(192,22,28,.28)}
+.story-popup{position:fixed;z-index:4000;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(22,12,12,.68);backdrop-filter:blur(3px)}
+.story-popup[hidden]{display:none}.story-popup-card{position:relative;width:min(760px,100%);max-height:92vh;overflow:auto;background:#fff;border-radius:15px;box-shadow:0 24px 72px rgba(0,0,0,.42);padding:23px}.story-popup-card h2{font-family:'Noto Sans Devanagari',sans-serif;font-size:21px;color:var(--ink);padding-right:40px;margin:0 0 16px}.story-popup-close{position:absolute;right:15px;top:13px;width:34px;height:34px;border:1px solid var(--border);border-radius:50%;background:#fff;color:var(--red);font-size:23px;line-height:1;cursor:pointer}.story-crop{position:relative;overflow:hidden;background:#f4efeb;border:1px solid var(--border);line-height:0}.story-crop img{position:absolute;display:block;max-width:none;height:auto}
 .sp{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#f5f0ea;min-height:300px}
 .sr{width:38px;height:38px;border:3px solid var(--border);border-top-color:var(--red);border-radius:50%;animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -475,6 +480,13 @@ body{
   <button class="arrow off" id="bPrev" onclick="rGo(rp-1)">‹</button>
   <button class="arrow" id="bNext" onclick="rGo(rp+1)">›</button>
   <div class="pill" id="pill"></div>
+  <div class="story-popup" id="storyPopup" hidden role="dialog" aria-modal="true" aria-labelledby="storyTitle">
+    <div class="story-popup-card">
+      <button class="story-popup-close" type="button" aria-label="बंद करा" onclick="closeStoryPopup()">×</button>
+      <h2 id="storyTitle"></h2>
+      <div class="story-crop" id="storyCrop"><img id="storyImage" alt="निवडलेली बातमी"></div>
+    </div>
+  </div>
   <div class="issue-picker" id="issuePicker" hidden role="dialog" aria-modal="true" aria-labelledby="issuePickerTitle">
     <div class="issue-picker-card">
       <button class="issue-picker-close" type="button" aria-label="बंद करा" onclick="closeIssuePicker()">×</button>
@@ -561,6 +573,19 @@ let PAGES = [];
 let currentIssue = { date: '2026-04-15', edition: 'वर्ष १७ · अंक ८८', pages: FALLBACK_PAGES };
 let availableIssues = [];
 
+function toReaderPages(pages) {
+  return pages.map((page, index) => ({
+    num: page.number || String(index + 1),
+    lbl: page.label || `पान ${index + 1}`,
+    img: page.image,
+    hotspots: Array.isArray(page.hotspots) ? page.hotspots : []
+  }));
+}
+
+function formatIssueDate(date) {
+  return new Intl.DateTimeFormat('mr-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(`${date}T12:00:00`));
+}
+
 function indianToday() {
   return new Intl.DateTimeFormat('mr-IN', {
     timeZone: 'Asia/Kolkata',
@@ -614,6 +639,7 @@ PAGES.forEach((p,i) => {
     <img src="${p.img}" alt="${p.lbl}" loading="${i<2?'eager':'lazy'}"
          onload="document.getElementById('sp${i+1}')?.remove()"
          ondblclick="toggleZ()">
+    <div class="hotspot-layer">${p.hotspots.map((hotspot, hotspotIndex) => `<button class="news-hotspot" type="button" aria-label="पान ${p.num} मधील बातमी" style="left:${hotspot.x * 100}%;top:${hotspot.y * 100}%;width:${hotspot.width * 100}%;height:${hotspot.height * 100}%" onclick="openStoryPopup(${i},${hotspotIndex})"></button>`).join('')}</div>
   </div>`;
   stageEl.appendChild(s);
 });
@@ -646,7 +672,7 @@ PAGES.forEach((p,i) => {
 
 function openIssue(issue) {
   currentIssue = issue;
-  PAGES = issue.pages.map((page, index) => ({ num: page.number || String(index + 1), lbl: page.label || `पान ${index + 1}`, img: page.image }));
+  PAGES = toReaderPages(issue.pages);
   renderIssue();
   showView('reader');
 }
@@ -657,7 +683,7 @@ function showTodayEdition() {
   const todayIssue = availableIssues.find(issue => issue.date === indianDateKey(0)) || availableIssues[0];
   if (todayIssue) {
     currentIssue = todayIssue;
-    PAGES = todayIssue.pages.map((page, index) => ({ num: page.number || String(index + 1), lbl: page.label || `पान ${index + 1}`, img: page.image }));
+    PAGES = toReaderPages(todayIssue.pages);
     renderIssue();
   }
   showView('home');
@@ -691,6 +717,27 @@ function openPreviousIssues() {
 
 function closeIssuePicker() {
   document.getElementById('issuePicker').hidden = true;
+}
+
+function openStoryPopup(pageIndex, hotspotIndex) {
+  const page = PAGES[pageIndex];
+  const hotspot = page?.hotspots?.[hotspotIndex];
+  if (!page || !hotspot) return;
+  const crop = document.getElementById('storyCrop');
+  const image = document.getElementById('storyImage');
+  document.getElementById('storyTitle').textContent = `${formatIssueDate(currentIssue.date)} · पान ${page.num}`;
+  image.onload = () => {
+    crop.style.aspectRatio = `${hotspot.width * image.naturalWidth} / ${hotspot.height * image.naturalHeight}`;
+  };
+  image.src = page.img;
+  image.style.width = `${100 / hotspot.width}%`;
+  image.style.left = `${-hotspot.x / hotspot.width * 100}%`;
+  image.style.top = `${-hotspot.y / hotspot.height * 100}%`;
+  document.getElementById('storyPopup').hidden = false;
+}
+
+function closeStoryPopup() {
+  document.getElementById('storyPopup').hidden = true;
 }
 
 // Reader state
@@ -814,11 +861,7 @@ async function loadLatestIssue() {
     if (!manifest) throw lastError;
     currentIssue = manifest.issues[0];
     availableIssues = manifest.issues;
-    PAGES = currentIssue.pages.map((page, index) => ({
-      num: page.number || String(index + 1),
-      lbl: page.label || `पान ${index + 1}`,
-      img: page.image
-    }));
+    PAGES = toReaderPages(currentIssue.pages);
   } catch (error) {
     console.warn('Could not load the latest issue; showing bundled edition instead.', error);
     PAGES = FALLBACK_PAGES;
